@@ -40,6 +40,46 @@ mux.Handle("/tenant-a/", http.StripPrefix("/tenant-a", svcA.Handler()))
 mux.Handle("/tenant-b/", http.StripPrefix("/tenant-b", svcB.Handler()))
 ```
 
+## 生产部署能力（`NewServiceWithOptions`）
+
+`NewService` 保持原有零配置行为。挂到公网时改用 `NewServiceWithOptions`
+把下面四项按需打开——零值即关闭，与原行为完全一致：
+
+```go
+svc, err := admin.NewServiceWithOptions(storage, "tenant-a", opts, admin.ServerOptions{
+	Metrics:          true,                        // GET /metrics（Prometheus）
+	MetricsNamespace: "storage_lock_http",         // 指标前缀，默认同此
+	AdminToken:       os.Getenv("ADMIN_TOKEN"),    // 启用 POST /admin/sweep
+	Limiter: &admin.LimiterConfig{
+		PerIPPerMin:     600,                      // 每 IP 每分钟
+		PerTenantPerMin: 3000,                     // 每租户每分钟（X-Storage-Lock-Tenant）
+	},
+	Retention: &admin.RetentionConfig{             // 后台清理已释放墓碑
+		Retention: 30 * 24 * time.Hour,            // 保留期，零值同上
+		Interval:  time.Hour,
+	},
+})
+defer svc.Close()                                  // 停后台限流回收与清理循环，幂等
+err = svc.StartRetention(ctx)                      // 显式启动后台清理
+```
+
+- **限流**：容量即"一分钟额度"，NAT 后多客户端共享同一 IP 不会彼此挤掉；
+  超限返回 `429` + `Retry-After`。`/metrics` 与 `/health` 不计入限流
+  （否则 Prometheus 抓取会把指标抓成 429）。
+  `X-Forwarded-For` 可伪造，限流只防误用/扫描，不是权限边界。
+- **指标**：`http_requests_total{method,route,status_class}`、
+  `http_request_duration_seconds` 直方图、`rate_limited_total{scope}`、
+  `auth_failures_total`、`panics_total`、`sweep_*`。
+  `route` 已归一化（`/locks/{id}`），**不会**把 lock_id 当 label（基数会爆）。
+- **运维端点**：`POST /admin/sweep`，需要 `Authorization: Bearer <AdminToken>`。
+  未配置 token 时该路径直接 404（不暴露"有管理端点"）。
+  - `?dry_run=1` 只统计不删除；
+  - `?stale=1h` 额外清理"仍标记持有但租约已过期超过 1h"的僵尸锁——
+    这是运维手动动作，时钟漂移可能误判，日常清理**从不**碰 `LockCount>0` 的记录；
+  - 清理范围限定本实例的 namespace 前缀，多租户共用存储时不会删别的租户。
+  - 返回 `{"swept","eligible","skipped_held","failed","truncated","stale","dry_run","duration"}`。
+- **健康检查**：`GET /health` → `{"status":"ok"}`，无需鉴权，供探针使用。
+
 ## 客户端
 
 - Python：`python-storage-lock/lock_client.py`，`LockClient(base_url)`，

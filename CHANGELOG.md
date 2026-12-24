@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### 新增
+
+- **服务端生产能力**（`NewServiceWithOptions` + `admin.ServerOptions`，全部可选，
+  零值等于原行为）：
+  - **限流**：按 IP 与租户（`X-Storage-Lock-Tenant`）两维令牌桶，超限 429 +
+    `Retry-After`。容量按一分钟额度设计，避免 NAT 后共享 IP 互相挤掉；
+    `/metrics` 与 `/health` 不占配额。
+  - **指标**：`/metrics` 暴露 `http_requests_total`、`http_request_duration_seconds`
+    直方图、`rate_limited_total{scope}`、`auth_failures_total`、`panics_total`、
+    `sweep_*`；路由标签已归一化为 `/locks/{id}`，不把 lock_id 放进 label。
+  - **运维端点**：`POST /admin/sweep`（Bearer `AdminToken`），支持 `dry_run=1`
+    与 `stale=1h`（清理僵尸锁）。未配置 token 时该路径 404。清理限定本实例
+    namespace 前缀，不会跨租户删除。
+  - **后台清理**：`Retention` 配置后由 `SweepRunner` 定期删除已释放墓碑，
+    **绝不**删除 `LockCount>0` 的记录。
+  - `GET /health` 健康检查；`Service.Close()` 幂等停止后台任务。
+- 中间件顺序：metrics 在外、限流在内，被 429 / 401 拒绝的请求同样计入指标。
+
+### 构建
+
+- `go 1.23.0`，依赖 `go-storage-lock v0.3.0`（Sweep/SweepRunner）与
+  `go-storage-lock-prometheus v0.2.0`（ratelimit/servermetrics）。
+- CI 改用 `go-version-file: go.mod`，不再硬编码 1.25。
+
 ## v0.2.1
 
 ### 安全修复

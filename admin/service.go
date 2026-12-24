@@ -22,11 +22,21 @@ type Service struct {
 	storage   storage.Storage
 	options   storage_lock.StorageLockOptions
 	namespace string
+	// state 承载可选的服务端能力（指标 / 限流 / 管理端点 / 后台清理）。
+	// 零值时不启用任何一项，行为与引入它之前完全一致。
+	state *serverState
 }
 
 // NewService 创建锁服务。options 为空时使用默认租约配置。
 // namespace 非空时所有 lock ID 自动加上该前缀，用于租户/环境隔离。
+//
+// 需要指标/限流/管理端点的部署用 NewServiceWithOptions。
 func NewService(s storage.Storage, namespace string, options storage_lock.StorageLockOptions) (*Service, error) {
+	return NewServiceWithOptions(s, namespace, options, ServerOptions{})
+}
+
+// NewServiceWithOptions 创建带可选服务端能力的锁服务。
+func NewServiceWithOptions(s storage.Storage, namespace string, options storage_lock.StorageLockOptions, serverOpts ServerOptions) (*Service, error) {
 	if s == nil {
 		return nil, storage_lock.ErrStorageNil
 	}
@@ -36,7 +46,32 @@ func NewService(s storage.Storage, namespace string, options storage_lock.Storag
 	// HTTP 锁服务是无状态请求-响应：服务端不启动看门狗，租约按 TTL 自然过期，
 	// 客户端必须在租约内通过 /renew 续租（参考 Redisson 的 lease 模式）。
 	options.DisableWatchDog = true
-	return &Service{storage: s, options: options, namespace: namespace}, nil
+
+	svc := &Service{storage: s, options: options, namespace: namespace, state: newServerState(serverOpts, s.GetName())}
+	if serverOpts.Retention != nil {
+		runner, err := storage_lock.NewSweepRunner(storage_lock.SweepRunnerOptions{
+			Storage:   s,
+			Retention: serverOpts.Retention.Retention,
+			Interval:  serverOpts.Retention.Interval,
+			Prefix:    namespacePrefix(namespace),
+			Observer: func(res storage_lock.SweepResult) {
+				svc.state.metrics.ObserveSweep("auto", res.Swept)
+			},
+		})
+		if err != nil {
+			svc.Close()
+			return nil, err
+		}
+		svc.state.retention = runner
+	}
+	return svc, nil
+}
+
+func namespacePrefix(namespace string) string {
+	if namespace == "" {
+		return ""
+	}
+	return namespace + "/"
 }
 
 // Handler 返回完整路由（只读查询 + 读写操作）。
@@ -48,11 +83,34 @@ func NewService(s storage.Storage, namespace string, options storage_lock.Storag
 //	POST   /locks/{id}/renew    续租：body {"owner_id","ttl"}
 //	POST   /locks/{id}/release  释放锁：body {"owner_id"}
 //	DELETE /locks/{id}          释放锁（等价于 release）
+//	GET    /health              健康检查
+//	GET    /metrics             指标（启用 Metrics 时）
+//	POST   /admin/sweep         清理陈旧记录（启用 AdminToken 时）
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/locks", s.handleList)
 	mux.HandleFunc("/locks/", s.handleLock)
+	mux.HandleFunc("/health", s.adminHealth)
+	mux.HandleFunc("/admin/", s.handleAdmin)
+	if s.state != nil && s.state.metrics != nil {
+		mux.Handle("/metrics", s.state.metrics.Handler())
+	}
+	if s.state != nil {
+		return s.state.wrap(mux)
+	}
 	return mux
+}
+
+// handleAdmin 把 /admin/{action} 分派到对应的运维处理器。
+//
+// 未配置 AdminToken 时一律 404：不暴露"这里有个管理端点，只是缺 token"。
+func (s *Service) handleAdmin(w http.ResponseWriter, r *http.Request) {
+	switch strings.TrimPrefix(r.URL.Path, "/admin/") {
+	case "sweep":
+		s.adminSweep(w, r)
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // ListenAndServe 在 addr 上提供锁服务接口。
