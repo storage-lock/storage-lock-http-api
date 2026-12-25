@@ -78,7 +78,12 @@ err = svc.StartRetention(ctx)                      // 显式启动后台清理
     这是运维手动动作，时钟漂移可能误判，日常清理**从不**碰 `LockCount>0` 的记录；
   - 清理范围限定本实例的 namespace 前缀，多租户共用存储时不会删别的租户。
   - 返回 `{"swept","eligible","skipped_held","failed","truncated","stale","dry_run","duration"}`。
-- **健康检查**：`GET /health` → `{"status":"ok"}`，无需鉴权，供探针使用。
+- **健康检查**：`GET /health`，无需鉴权，供探针使用。
+  - 存储未实现 `storage.HealthCheckable` 时：HTTP 200，`{"status":"ok","health_storage":"unsupported"}`，
+    只表示"服务与路由活着"，不误摘实例（目前 53 个后端都还没实现该可选接口）；
+  - 存储实现了该接口且健康：200，`"health_storage":"ok"`；
+  - 存储实现了该接口但探测失败：**503**，`{"status":"unhealthy","health_storage":"error","error":"<原因>"}`，
+    探针据此把后端已挂的实例摘掉。
 
 ## 客户端
 

@@ -11,6 +11,7 @@ package admin
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/storage-lock/go-storage"
 	storage_lock "github.com/storage-lock/go-storage-lock"
 	"github.com/storage-lock/go-storage-lock-prometheus/ratelimit"
 	"github.com/storage-lock/go-storage-lock-prometheus/servermetrics"
@@ -263,8 +265,37 @@ func (s *Service) sweepPrefix() string {
 }
 
 // adminHealth 是无需鉴权的健康检查，供负载均衡器与容器探针使用。
+//
+// 两层判定：
+//   - "服务活着"（进程与路由在）：始终 200，status=ok；
+//   - "存储可用"（能不能真的读写锁记录）：存储实现了 storage.HealthCheckable 时调用
+//     Health；不健康返回 503 且带上错误原因，探针据此把实例摘掉，而不是把流量继续
+//     导给一个后端已经挂掉的实例。
+//
+// 未实现 HealthCheckable 的存储（目前 53 个后端都没有实现）保持原行为：
+// health_storage=unsupported、HTTP 200 —— 探针只判服务活着，不误摘实例。
+// 之所以不在没实现接口时用 GetTime 兜底探测：那会给每个探针请求增加一次存储往返，
+// 而探针频率通常远高于业务请求。需要存储级探测的部署应实现 HealthCheckable。
 func (s *Service) adminHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]string{"status": "ok"})
+	type healthResponse struct {
+		Status  string `json:"status"`
+		Storage string `json:"health_storage"`
+		Error   string `json:"error,omitempty"`
+	}
+	resp := healthResponse{Status: "ok", Storage: "unsupported"}
+	if hc, ok := s.storage.(storage.HealthCheckable); ok {
+		if err := hc.Health(r.Context()); err != nil {
+			resp.Status = "unhealthy"
+			resp.Storage = "error"
+			resp.Error = err.Error()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(resp)
+			return
+		}
+		resp.Storage = "ok"
+	}
+	writeJSON(w, resp)
 }
 
 var errMetricsDisabled = errors.New("metrics are disabled on this service")

@@ -18,6 +18,11 @@
   - **后台清理**：`Retention` 配置后由 `SweepRunner` 定期删除已释放墓碑，
     **绝不**删除 `LockCount>0` 的记录。
   - `GET /health` 健康检查；`Service.Close()` 幂等停止后台任务。
+  - **`/health` 接线 `storage.HealthCheckable`**（此前只回常量 `{"status":"ok"}`，
+    存储挂了探针也看不出来）：存储实现了该可选接口时调用 `Health`，失败回 **503**
+    （`status=unhealthy` + 错误原因）；未实现时保持 200 并标 `health_storage=unsupported`，
+    不会因为"没接线"把实例误摘。目前 53 个后端都还没实现该接口，需要存储级探测的
+    部署应优先实现它，而不是靠探针重试。回归：`admin/health_test.go`（4 个用例）。
 - 中间件顺序：metrics 在外、限流在内，被 429 / 401 拒绝的请求同样计入指标。
 
 ### 构建
