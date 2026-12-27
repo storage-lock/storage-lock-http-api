@@ -11,7 +11,7 @@
 - `GET    /locks/{id}/events`       **SSE 推送**：订阅锁状态变更（首次推送 snapshot，
   之后持有/释放/过期/等待队列变化实时推送），可替代轮询。底层复用 `StorageLock.Subscribe`
   与存储原生 Watch（跨进程/跨实例可见）。
-- `POST   /locks/{id}/acquire`      获取锁，body `{"owner_id","mode","ttl","wait"}`。
+- `POST   /locks/{id}/acquire`      获取锁，body `{"owner_id","mode","ttl","wait","fair"}`。
 - `POST   /locks/{id}/renew`        续租，body `{"owner_id","ttl"}`。
 - `POST   /locks/{id}/release`      释放锁，body `{"owner_id"}`（等价 `DELETE /locks/{id}`）。
 

@@ -4,6 +4,11 @@
 
 ### 新增
 
+- `POST /locks/{id}/acquire` 接受 `fair`（JSON 布尔）。配合 `wait=true` 时
+  按锁记录里的等待队列登记顺序发放，而不是所有等待者一起 CAS 抢；
+  非等待模式下 `fair=true` 仍只尝试一次，拿不到返回 409。
+  Java/Python 客户端已同步支持该参数。
+
 - **服务端生产能力**（`NewServiceWithOptions` + `admin.ServerOptions`，全部可选，
   零值等于原行为）：
   - **限流**：按 IP 与租户（`X-Storage-Lock-Tenant`）两维令牌桶，超限 429 +

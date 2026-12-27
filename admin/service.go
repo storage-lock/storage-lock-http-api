@@ -101,6 +101,24 @@ func (s *Service) Handler() http.Handler {
 	return mux
 }
 
+// acquireFairly 用 FairLock 阻塞获取：调用方按登记顺序排队，不靠一起 CAS 抢。
+func acquireFairly(ctx context.Context, s storage.Storage, options *storage_lock.StorageLockOptions, owner string) error {
+	fair, err := storage_lock.NewFairLockWithOptions(s, options)
+	if err != nil {
+		return err
+	}
+	return fair.Lock(ctx, owner)
+}
+
+// acquireFairlyTry 用 FairLock 只尝试一次：还没轮到自己时返回 ErrNotYourTurn。
+func acquireFairlyTry(ctx context.Context, s storage.Storage, options *storage_lock.StorageLockOptions, owner string) error {
+	fair, err := storage_lock.NewFairLockWithOptions(s, options)
+	if err != nil {
+		return err
+	}
+	return fair.TryLock(ctx, owner)
+}
+
 // handleAdmin 把 /admin/{action} 分派到对应的运维处理器。
 //
 // 未配置 AdminToken 时一律 404：不暴露"这里有个管理端点，只是缺 token"。
@@ -135,6 +153,10 @@ type AcquireRequest struct {
 	TTL string `json:"ttl,omitempty"`
 	// Wait 为 true 时阻塞等待直到拿到锁或 ctx 超时（默认 false，立即返回）。
 	Wait bool `json:"wait,omitempty"`
+	// Fair 为 true 时按锁记录里的排队顺序发放（跨越请求的公平性），
+	// 而不是让所有等待者一起 CAS 抢。与 Wait 组合才有意义：
+	// 非等待模式下拿不到就返回 409，没有排队可言。
+	Fair bool `json:"fair,omitempty"`
 }
 
 // AcquireResult 是获取锁成功的响应体。
@@ -239,15 +261,21 @@ func (s *Service) acquire(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	readMode := strings.EqualFold(strings.TrimSpace(req.Mode), "read")
 	var acquireErr error
-	if readMode {
-		if req.Wait {
-			acquireErr = lock.RLock(r.Context(), owner)
-		} else {
-			acquireErr = lock.TryRLock(r.Context(), owner)
-		}
-	} else if req.Wait {
+	switch {
+	case readMode && req.Wait:
+		acquireErr = lock.RLock(r.Context(), owner)
+	case readMode:
+		acquireErr = lock.TryRLock(r.Context(), owner)
+	case req.Wait && req.Fair:
+		// 公平锁必须在构造时就打开 Fair（它要维护等待队列），
+		// 普通 StorageLock 事后置位不生效。这里用 FairLock 包装同一份配置。
+		acquireErr = acquireFairly(r.Context(), s.storage, &options, owner)
+	case req.Wait:
 		acquireErr = lock.Lock(r.Context(), owner)
-	} else {
+	case req.Fair:
+		// 非等待 + fair：只试一次且不插队，失败同样是 409。
+		acquireErr = acquireFairlyTry(r.Context(), s.storage, &options, owner)
+	default:
 		acquireErr = lock.TryLock(r.Context(), owner)
 	}
 	if acquireErr != nil {
