@@ -85,6 +85,78 @@ err = svc.StartRetention(ctx)                      // 显式启动后台清理
   - 存储实现了该接口但探测失败：**503**，`{"status":"unhealthy","health_storage":"error","error":"<原因>"}`，
     探针据此把后端已挂的实例摘掉。
 
+## 协调原语端点（信号量 / 队列 / 单次任务 / 计数器 / 限流）
+
+这五类原语来自 `go-storage-lock-coordination`，与 `/locks` 共用同一个 `Storage`、
+同一个 namespace、同一套租约与 fencing 语义。语义与客户端用法的权威文档在
+`go-storage-lock-coordination/README.md`，这里只列 HTTP 契约。
+
+**什么时候挂载**：`ServerOptions.Semaphores` 与 `ServerOptions.RateLimits` 声明了
+至少一项时才挂载 `/coordination/`。容量与限流参数是部署契约，由运维在启动时写死；
+未声明的名字一律 `404`——不让第一个到达的请求"顺手"把容量定下来，否则两个客户端
+会各用各的容量，配额形同虚设。
+
+```go
+svc, err := admin.NewServiceWithOptions(storage, "tenant-a", lockOpts, admin.ServerOptions{
+	Semaphores: map[string]int{"workers": 2},              // 名字 → 固定容量
+	RateLimits: map[string]admin.RateLimitConfig{"api": {Rate: 5, Burst: 5}},
+})
+```
+
+**无状态凭证**：服务端不保存任何句柄。信号量许可返回 `permit_id`，它把
+`(slot_id, owner_id)` 编成不透明串；单次任务返回 `run_id`，它把 `(任务锁名, owner)`
+编成不透明串。后续 `renew/release/complete/abandon` 都靠这组凭证重新装配（
+`Semaphore.AdoptPermit` / `OnceTask.AdoptRun`），服务端会校验凭证里的 owner 确实
+仍持有那个 slot / 执行权。凭证即持有权，泄露它等于泄露持有权，与 `owner_id` 同一安全模型。
+
+**端到端顺序**（信号量，容量 2）：
+
+```bash
+B=http://127.0.0.1:18080
+curl -s $B/coordination/semaphore/workers/acquire -XPOST -d '{"ttl":"30s"}'      # 201
+# {"permit_id":"...","slot_id":"tenant-a/workers/permit/0","fencing_token":3,"ttl":"30s"}
+curl -s $B/coordination/semaphore/workers/acquire -XPOST -d '{"ttl":"30s"}'      # 201（另一个 slot）
+curl -s $B/coordination/semaphore/workers/acquire -XPOST -d '{}'                 # 409 满载
+curl -s $B/coordination/semaphore/workers/renew -XPOST -d '{"permit_id":"..."}'  # 200 + 剩余租期
+curl -s $B/coordination/semaphore/workers/release -XPOST -d '{"permit_id":"..."}'# 200
+```
+
+完整契约：
+
+| 方法 | 路径 | 请求体 | 成功 | 失败 |
+|---|---|---|---|---|
+| POST | `/coordination/semaphore/{name}/acquire` | `{"ttl"}` | `201 {"permit_id","slot_id","fencing_token","ttl"}` | `409` 满载；`404` 未声明 |
+| POST | `/coordination/semaphore/{name}/renew` | `{"permit_id","ttl"}` | `200 {"renewed","ttl"}` | `409` 凭证失效 |
+| POST | `/coordination/semaphore/{name}/release` | `{"permit_id"}` | `200 {"released"}` | `409` 凭证失效 |
+| GET | `/coordination/semaphore/{name}` | — | `200 {"capacity","declared"}` | — |
+| POST | `/coordination/queue/{name}/push` | `{"id","payload"}` | `201 {"pushed"}` | `409` 同 id 仍在排队 |
+| POST | `/coordination/queue/{name}/claim` | `{"owner","ttl"}`（owner 省略则服务端生成） | `201 {"queue","id","payload","owner","fencing_token"}` | `404` 空队列 |
+| POST | `/coordination/queue/{name}/ack` | `{"id","owner"}` | `200 {"item_id","state"}` | `409` owner 不符 |
+| POST | `/coordination/queue/{name}/cancel` | `{"id","owner"}` | `200 {"item_id","state"}` | `409` owner 不符 |
+| GET | `/coordination/queue/{name}/peek` | — | `200 [{"id","payload","ready_at"}]` | — |
+| POST | `/coordination/once/{task}/run` | `{"owner","ttl"}` | `201 {"run_id","owner","fencing_token","ttl"}` | `409` 他人正在执行；`404` 已执行 |
+| POST | `/coordination/once/{task}/complete` | `{"run_id"}` | `200 {"task","state"}` | `404` 已完成/凭证无效；`409` 执行权丢失 |
+| POST | `/coordination/once/{task}/abandon` | `{"run_id"}` | `200 {"task","state"}` | `409` 执行权丢失 |
+| GET | `/coordination/counter/{name}` | — | `200 {"value"}` | — |
+| POST | `/coordination/counter/{name}/add` | `{"delta"}` | `201 {"value"}` | `400` 参数非法 |
+| POST | `/coordination/ratelimit/{name}/take` | `{"tokens"}` | `201 {"taken"}` | `429` 额度不足；`404` 未声明 |
+| POST | `/coordination/ratelimit/{name}/refill` | `{"tokens"}` | `200 {"refilled"}` | `404` 未声明 |
+| GET | `/coordination/ratelimit/{name}` | — | `200 {"tokens","rate","burst"}` | — |
+
+**状态码语义**（与 Cloud API 共用同一张映射表）：
+
+- `409` 资源被占着，稍后重试（满载 / 任务在执行 / 凭证失效 / owner 不符）；
+- `404` 不存在或没有这样的东西（未声明 / 队列空 / 任务已执行完毕）；
+- `429` 额度不足（限流桶）；
+- `400` 请求本身有问题（非法 ttl / 凭证编错 / 名字含斜杠或过长）；
+- `409` 与 `403` 的区别：`/locks` 用 `403` 表达"不是你的锁"，协调原语统一用 `409`，
+  因为调用方的动作相同——重试或放弃，不需要区分"被占用"与"被拒绝"。
+
+**租约与崩溃恢复**：许可、队列元素、单次任务都靠租约锁占住。调用方必须在返回的
+`ttl` 内 `renew`（许可）/ `complete|abandon`（任务）；超时没续租，租约到期后
+其他参与者按 D2 规则接管——这不是 bug，而是"至少执行一次"语义。队列元素被领走后
+如果处理方崩溃，租约到期后元素自动重新可见（`peek` 里会再出现）。
+
 ## 客户端
 
 - Python：`python-storage-lock/lock_client.py`，`LockClient(base_url)`，

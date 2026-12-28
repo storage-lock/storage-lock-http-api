@@ -86,10 +86,15 @@ func namespacePrefix(namespace string) string {
 //	GET    /health              健康检查
 //	GET    /metrics             指标（启用 Metrics 时）
 //	POST   /admin/sweep         清理陈旧记录（启用 AdminToken 时）
+//	POST   /coordination/{semaphore|queue|once|counter|ratelimit}/{name}/{action}
+//	                            协调原语（契约见 README「协调原语」一节）
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/locks", s.handleList)
 	mux.HandleFunc("/locks/", s.handleLock)
+	if len(s.state.semaphores) > 0 || len(s.state.rateLimits) > 0 {
+		mux.HandleFunc(coordinationPrefix, s.handleCoordination)
+	}
 	mux.HandleFunc("/health", s.adminHealth)
 	mux.HandleFunc("/admin/", s.handleAdmin)
 	if s.state != nil && s.state.metrics != nil {

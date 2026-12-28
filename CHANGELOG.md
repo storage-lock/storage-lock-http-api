@@ -4,6 +4,14 @@
 
 ### 新增
 
+- **协调原语端点**（`/coordination/{semaphore,queue,once,counter,ratelimit}/...`）：
+  把 `go-storage-lock-coordination` 的五类原语暴露成无状态 HTTP，与 `/locks` 共用
+  同一个 Storage、namespace、限流与指标。用 `ServerOptions.Semaphores` /
+  `ServerOptions.RateLimits` 声明容量与限流参数后才挂载，未声明的名字 404。
+  许可与单次任务用 `permit_id` / `run_id` 不透明凭证跨请求装配
+  （`Semaphore.AdoptPermit` / `OnceTask.AdoptRun`，新增于 coordination v0.2.x）。
+  契约见 README「协调原语端点」一节，端到端测试见 `admin/coordination_test.go`。
+
 - `POST /locks/{id}/acquire` 接受 `fair`（JSON 布尔）。配合 `wait=true` 时
   按锁记录里的等待队列登记顺序发放，而不是所有等待者一起 CAS 抢；
   非等待模式下 `fair=true` 仍只尝试一次，拿不到返回 409。

@@ -38,6 +38,21 @@ type ServerOptions struct {
 	Limiter *LimiterConfig
 	// Retention 非空时在后台清理已释放的墓碑。
 	Retention *RetentionConfig
+	// Semaphores 声明本服务提供的固定容量信号量：名字 → 容量。
+	//
+	// 必须在这里声明，而不是让第一个 acquire 请求顺手定容量：容量是部署契约，
+	// 同一 namespace 的所有参与者必须一致。未声明的名字一律 404。
+	Semaphores map[string]int
+	// RateLimits 声明本服务提供的分布式令牌桶限流器。
+	RateLimits map[string]RateLimitConfig
+}
+
+// RateLimitConfig 是一个限流桶的部署契约：每秒补充速率与桶容量。
+type RateLimitConfig struct {
+	// Rate 每秒补充的令牌数，必须为正整数。
+	Rate int64
+	// Burst 桶容量；零值表示等于 Rate。
+	Burst int64
 }
 
 // LimiterConfig 是限流参数。零值表示不限。
@@ -65,14 +80,28 @@ type serverState struct {
 	adminToken string
 	retention  *storage_lock.SweepRunner
 	stopChan   chan struct{}
+	semaphores map[string]int
+	rateLimits map[string]RateLimitConfig
 }
 
 func newServerState(opts ServerOptions, storage string) *serverState {
-	st := &serverState{adminToken: opts.AdminToken}
+	st := &serverState{
+		adminToken: opts.AdminToken,
+		semaphores: opts.Semaphores,
+		rateLimits: opts.RateLimits,
+	}
 	if opts.Metrics {
 		st.metrics = servermetrics.New(opts.MetricsNamespace)
 		// 注册顺序 = 匹配顺序，必须从最具体到最宽泛。
-		st.metrics.Route("/locks/", "/locks/{id}").
+		// 协调原语按 primitive 各归一类：路由 label 必须是固定集合（基数受控），
+		// 不能把原始路径塞进去。
+		st.metrics.Route("/coordination/semaphore/", "/coordination/semaphore").
+			Route("/coordination/queue/", "/coordination/queue").
+			Route("/coordination/once/", "/coordination/once").
+			Route("/coordination/counter/", "/coordination/counter").
+			Route("/coordination/ratelimit/", "/coordination/ratelimit").
+			Route("/coordination/", "/coordination").
+			Route("/locks/", "/locks/{id}").
 			Route("/locks", "/locks").
 			Route("/admin/sweep", "/admin/sweep").
 			Route("/admin/", "/admin").
