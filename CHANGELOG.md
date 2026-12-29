@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+暂无。
+
+## v0.4.0
+_发布日期：2026-12-30_
+
 ### 变更
 
 - **依赖 `go-storage-lock-coordination` v0.2.0 → v0.3.0**：此前代码已经调用
@@ -51,6 +56,7 @@
   `go-storage-lock-prometheus v0.2.0`（ratelimit/servermetrics）。
 - CI 改用 `go-version-file: go.mod`，不再硬编码 1.25。
 
+
 ## v0.2.1
 
 ### 安全修复
@@ -84,7 +90,3 @@ _发布日期：2026-10-12_
 _发布日期：2026-10-12_
 
 - build: 依赖改为已发布版本，移除本地 replace
-
-## Unreleased
-
-- build: 升级依赖到 go-storage/go-storage-lock v0.1.0
