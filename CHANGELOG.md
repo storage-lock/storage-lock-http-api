@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 变更
+
+- **依赖 `go-storage-lock-coordination` v0.2.0 → v0.3.0**：此前代码已经调用
+  `Semaphore.AdoptPermit` / `OnceTask.AdoptRun`，但 go.mod 还指在 v0.2.0，外部视角
+  （`GOWORK=off`，不读工作区 replace）构建会 `undefined: sem.AdoptPermit`。另外带上
+  队列按入队顺序交付、payload 跨租约存活、`RateLimiter` 令牌饿死三个上游修复。
+
 ### 新增
 
 - **协调原语端点**（`/coordination/{semaphore,queue,once,counter,ratelimit}/...`）：
