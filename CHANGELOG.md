@@ -3,13 +3,12 @@
 ## v0.4.1
 _发布日期：2026-12-30_
 
-
 ### 修复
 
 - 队列 payload 不再丢失：go-storage-lock 升到 v0.3.8。v0.3.2 缺「抢占过期锁时保留 Extra」
   的修复，而队列把元素内容放在 `Extra` 里跨租约存活，于是 push 后再 claim 拿到空 payload
   （`admin/coordination_test.go:125` expected payload-1 actual 空）。go-storage 一并升到 v0.2.0。
-
+- `go-storage-lock-coordination` 升到 v0.3.1（补齐 GOWORK=off 测试依赖 + redis v0.2.1）。
 
 ## v0.4.0
 _发布日期：2026-12-30_
@@ -62,7 +61,6 @@ _发布日期：2026-12-30_
 - `go 1.23.0`，依赖 `go-storage-lock v0.3.0`（Sweep/SweepRunner）与
   `go-storage-lock-prometheus v0.2.0`（ratelimit/servermetrics）。
 - CI 改用 `go-version-file: go.mod`，不再硬编码 1.25。
-
 
 ## v0.2.1
 
