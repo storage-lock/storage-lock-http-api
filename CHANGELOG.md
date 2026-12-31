@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- ci: workflow 增加每周 `schedule` 触发（周一 03:00 UTC），上游依赖发新版后可自动发现下游退化
+
 ## v0.4.1
 _发布日期：2026-12-30_
 
