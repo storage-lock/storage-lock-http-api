@@ -3,6 +3,13 @@
 ## Unreleased
 
 - ci: workflow 增加每周 `schedule` 触发（周一 03:00 UTC），上游依赖发新版后可自动发现下游退化
+- feat: `/health` 真实存储级探活落地（P1-4）：memory / filesystem / sqlite3 / sql-based（含
+  mysql、postgresql）/ redis / etcd 六个内置后端实现 `storage.HealthCheckable` 后，`/health`
+  对它们返回真实探活结果（不健康 503 且带原因），未实现的后端仍回 `unsupported` + 200；
+  过时注释「目前 53 个后端都没有实现」已更新
+- test: 新增 `TestHealth_RedisEndToEnd`，连真实 Redis 验证 200 → health_storage=ok，关闭客户端
+  后翻成 503 且 error 指明 redis；`TestHealth_MemoryStorageStaysUnsupported` 随内存存储接线
+  改写为 `TestHealth_BuiltinBackendsImplementHealthCheckable`
 
 ## v0.4.1
 _发布日期：2026-12-30_

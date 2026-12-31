@@ -301,10 +301,14 @@ func (s *Service) sweepPrefix() string {
 //     Health；不健康返回 503 且带上错误原因，探针据此把实例摘掉，而不是把流量继续
 //     导给一个后端已经挂掉的实例。
 //
-// 未实现 HealthCheckable 的存储（目前 53 个后端都没有实现）保持原行为：
-// health_storage=unsupported、HTTP 200 —— 探针只判服务活着，不误摘实例。
+// 未实现 HealthCheckable 的存储保持原行为：health_storage=unsupported、HTTP 200
+// —— 探针只判服务活着，不误摘实例。
 // 之所以不在没实现接口时用 GetTime 兜底探测：那会给每个探针请求增加一次存储往返，
-// 而探针频率通常远高于业务请求。需要存储级探测的部署应实现 HealthCheckable。
+// 而探针频率通常远高于业务请求。
+//
+// 已实现 HealthCheckable 的内置后端（v0.4.0 起，见各仓 CHANGELOG）：
+// memory / filesystem / sqlite3 / sql-based（mysql、postgresql 等 SQL 方言共用基类）/
+// redis / etcd。其余后端仍是 unsupported。
 func (s *Service) adminHealth(w http.ResponseWriter, r *http.Request) {
 	type healthResponse struct {
 		Status  string `json:"status"`
