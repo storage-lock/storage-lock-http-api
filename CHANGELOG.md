@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- feat: 锁接口可选鉴权（`ServerOptions.LockToken`）：配置后 `/locks*` 与
+  `/coordination/*` 必须带 `Authorization: Bearer <token>` 或 `X-API-Key: <token>`，
+  缺失/错误回 401 并计入 `auth_failures_total`；鉴权排在限流之前，无效凭证不消耗配额。
+  `LockToken` 为空时行为与之前完全一致（向后兼容），`/health`、`/metrics`、`/admin/*` 不受影响。
+  README 增加显著警告段：不配 token 时任意客户端可用任意 `owner_id` 读写任意锁。
 - ci: workflow 增加每周 `schedule` 触发（周一 03:00 UTC），上游依赖发新版后可自动发现下游退化
 - feat: `/health` 真实存储级探活落地（P1-4）：memory / filesystem / sqlite3 / sql-based（含
   mysql、postgresql）/ redis / etcd 六个内置后端实现 `storage.HealthCheckable` 后，`/health`

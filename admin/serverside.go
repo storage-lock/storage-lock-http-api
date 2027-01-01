@@ -34,6 +34,13 @@ type ServerOptions struct {
 	// AdminToken 非空时启用 /admin/* 运维端点，调用方必须在
 	// Authorization: Bearer <token> 里带上同一串。
 	AdminToken string
+	// LockToken 非空时给业务接口上锁：/locks/* 与 /coordination/* 必须带上
+	// 同一串，形式为 "Authorization: Bearer <token>" 或 "X-API-Key: <token>"。
+	//
+	// 空值（默认）= 不鉴权，行为与引入该选项之前完全一致，便于内网/回环部署
+	// 平滑升级；一旦服务绑到非回环地址且存储里有关键业务数据，务必配置它。
+	// /health 与 /metrics 不参与鉴权：前者是探针，后者供 Prometheus 抓取。
+	LockToken string
 	// Limiter 非空时对每个请求做限流。按 IP 与租户两维度各自计数。
 	Limiter *LimiterConfig
 	// Retention 非空时在后台清理已释放的墓碑。
@@ -78,6 +85,7 @@ type serverState struct {
 	perTenan *ratelimit.Limiter
 
 	adminToken string
+	lockToken  string
 	retention  *storage_lock.SweepRunner
 	stopChan   chan struct{}
 	semaphores map[string]int
@@ -87,6 +95,7 @@ type serverState struct {
 func newServerState(opts ServerOptions, storage string) *serverState {
 	st := &serverState{
 		adminToken: opts.AdminToken,
+		lockToken:  opts.LockToken,
 		semaphores: opts.Semaphores,
 		rateLimits: opts.RateLimits,
 	}
@@ -127,7 +136,10 @@ func (s *serverState) stopRateLimitSweepers() {
 	}
 }
 
-// wrap 把指标与限流中间件包到路由外层。
+// wrap 把鉴权、指标与限流中间件包到路由外层。
+//
+// 鉴权放在最外层：被拒的请求不应该先消耗限流配额，否则攻击者用无限多的
+// 无效凭证就能把正当客户端的配额挤掉。
 func (s *serverState) wrap(next http.Handler) http.Handler {
 	h := next
 	if s.limiter != nil {
@@ -136,7 +148,70 @@ func (s *serverState) wrap(next http.Handler) http.Handler {
 	if s.metrics != nil {
 		h = s.metrics.Middleware(h)
 	}
+	if s.lockToken != "" {
+		h = s.lockAuthMiddleware(h)
+	}
 	return h
+}
+
+// lockAuthMiddleware 给业务接口加可选鉴权。
+//
+// 只保护 /locks[*] 与 /coordination/*：
+//   - /health 是存活探针，K8s/负载均衡器不带凭证；
+//   - /metrics 供 Prometheus 抓取，已经由网络边界保护；
+//   - /admin/* 有自己的 AdminToken 语义（未配置时 404 隐藏端点）。
+func (s *serverState) lockAuthMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !protectedPath(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if credentialOK(r, s.lockToken) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		s.metrics.IncAuthFailure()
+		w.Header().Set("WWW-Authenticate", `Bearer realm="storage-lock"`)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	})
+}
+
+// protectedPath 判断该路径是否属于需要 LockToken 的业务接口。
+func protectedPath(path string) bool {
+	if path == "/locks" || strings.HasPrefix(path, "/locks/") {
+		return true
+	}
+	return strings.HasPrefix(path, coordinationPrefix)
+}
+
+// credentialOK 接受两种携带方式，值必须是 lockToken 本身：
+// "Authorization: Bearer <token>" 用于标准 HTTP 客户端，
+// "X-API-Key: <token>" 用于不方便改 Authorization 头的网关/脚本。
+// 比较走定时安全路径，避免前缀时序侧信道。
+func credentialOK(r *http.Request, want string) bool {
+	candidates := make([]string, 0, 2)
+	if h := r.Header.Get("Authorization"); h != "" {
+		const prefix = "Bearer "
+		if !strings.HasPrefix(h, prefix) {
+			return false
+		}
+		candidates = append(candidates, strings.TrimPrefix(h, prefix))
+	}
+	if k := r.Header.Get("X-API-Key"); k != "" {
+		candidates = append(candidates, k)
+	}
+	if len(candidates) == 0 {
+		return false
+	}
+	wantBytes := []byte(want)
+	ok := false
+	// 不提前 return：常数时间比较全部候选，避免"第几个候选"本身成为侧信道。
+	for _, c := range candidates {
+		if subtle.ConstantTimeCompare([]byte(c), wantBytes) == 1 {
+			ok = true
+		}
+	}
+	return ok
 }
 
 // rateLimitMiddleware 先按 IP，再按租户限流。

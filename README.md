@@ -43,13 +43,14 @@ mux.Handle("/tenant-b/", http.StripPrefix("/tenant-b", svcB.Handler()))
 ## 生产部署能力（`NewServiceWithOptions`）
 
 `NewService` 保持原有零配置行为。挂到公网时改用 `NewServiceWithOptions`
-把下面四项按需打开——零值即关闭，与原行为完全一致：
+把下面五项按需打开——零值即关闭，与原行为完全一致：
 
 ```go
 svc, err := admin.NewServiceWithOptions(storage, "tenant-a", opts, admin.ServerOptions{
 	Metrics:          true,                        // GET /metrics（Prometheus）
 	MetricsNamespace: "storage_lock_http",         // 指标前缀，默认同此
 	AdminToken:       os.Getenv("ADMIN_TOKEN"),    // 启用 POST /admin/sweep
+	LockToken:        os.Getenv("LOCK_TOKEN"),     // /locks* 与 /coordination/* 鉴权
 	Limiter: &admin.LimiterConfig{
 		PerIPPerMin:     600,                      // 每 IP 每分钟
 		PerTenantPerMin: 3000,                     // 每租户每分钟（X-Storage-Lock-Tenant）
@@ -62,6 +63,26 @@ svc, err := admin.NewServiceWithOptions(storage, "tenant-a", opts, admin.ServerO
 defer svc.Close()                                  // 停后台限流回收与清理循环，幂等
 err = svc.StartRetention(ctx)                      // 显式启动后台清理
 ```
+
+> [!WARNING]
+> **锁接口默认没有鉴权。** 不配置 `LockToken` 时，任何能连到端口的客户端都可以
+> 用任意 `owner_id` 对任意 lock ID acquire / renew / release——`owner_id` 只是
+> 请求体里的一段自报字符串，不是凭证。`/locks*` 与 `/coordination/*` 会把锁的读
+> 与写全部暴露出去。只在内网/回环地址上运行不配 token 的服务；
+> 一旦绑到 `0.0.0.0` 或公网，**必须**配置 `LockToken`（再配 `AdminToken`），并在
+> 前面加一层 TLS 终止——服务本身只监听明文 HTTP，不提供 TLS。
+>
+> `LockToken` 是单租户共享密钥：所有客户端同一串，服务端不做按用户授权。
+> 需要多租户隔离时用 `NewService` 的 namespace，每个租户起一个实例、各配各的 token。
+
+- **锁接口鉴权**（`LockToken`）：配置后 `/locks`、`/locks/{id}` 及其子动作、
+  `/coordination/*` 全部要求凭证，两种携带方式等价：
+  `Authorization: Bearer <token>`（标准客户端）或 `X-API-Key: <token>`（
+  不方便改 Authorization 头的网关/脚本）。缺失或错误一律 `401` +
+  `WWW-Authenticate: Bearer realm="storage-lock"`，并计入 `auth_failures_total`。
+  `LockToken` 为空时这些路径不做任何检查，与加该选项之前完全一致（向后兼容）。
+  鉴权在限流之前执行，无效凭证不消耗配额。`/health`、`/metrics`、`/admin/*` 不受
+  `LockToken` 影响：探针不带凭证，`/admin/*` 只认 `AdminToken`。
 
 - **限流**：容量即"一分钟额度"，NAT 后多客户端共享同一 IP 不会彼此挤掉；
   超限返回 `429` + `Retry-After`。`/metrics` 与 `/health` 不计入限流
@@ -80,7 +101,8 @@ err = svc.StartRetention(ctx)                      // 显式启动后台清理
   - 返回 `{"swept","eligible","skipped_held","failed","truncated","stale","dry_run","duration"}`。
 - **健康检查**：`GET /health`，无需鉴权，供探针使用。
   - 存储未实现 `storage.HealthCheckable` 时：HTTP 200，`{"status":"ok","health_storage":"unsupported"}`，
-    只表示"服务与路由活着"，不误摘实例（目前 53 个后端都还没实现该可选接口）；
+    只表示"服务与路由活着"，不误摘实例（内置后端里 memory / filesystem / sqlite3 /
+    各类 SQL 数据库 / redis / etcd 已实现，其余未接线）；
   - 存储实现了该接口且健康：200，`"health_storage":"ok"`；
   - 存储实现了该接口但探测失败：**503**，`{"status":"unhealthy","health_storage":"error","error":"<原因>"}`，
     探针据此把后端已挂的实例摘掉。
