@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## v0.4.3
+_发布日期：2027-01-01_
 
 - feat: 锁接口可选鉴权（`ServerOptions.LockToken`）：配置后 `/locks*` 与
   `/coordination/*` 必须带 `Authorization: Bearer <token>` 或 `X-API-Key: <token>`，
