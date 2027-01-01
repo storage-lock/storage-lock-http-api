@@ -101,8 +101,9 @@ err = svc.StartRetention(ctx)                      // 显式启动后台清理
   - 返回 `{"swept","eligible","skipped_held","failed","truncated","stale","dry_run","duration"}`。
 - **健康检查**：`GET /health`，无需鉴权，供探针使用。
   - 存储未实现 `storage.HealthCheckable` 时：HTTP 200，`{"status":"ok","health_storage":"unsupported"}`，
-    只表示"服务与路由活着"，不误摘实例（内置后端里 memory / filesystem / sqlite3 /
-    各类 SQL 数据库 / redis / etcd 已实现，其余未接线）；
+    只表示"服务与路由活着"，不误摘实例（截至 2027-01-01 已有 16 个内置后端实现：
+    memory / filesystem / sqlite3 / leveldb / redis / etcd / mongodb / zookeeper / mysql /
+    postgresql / mariadb / percona / oceanbase / tidb / cassandra / firebird，其余未接线）；
   - 存储实现了该接口且健康：200，`"health_storage":"ok"`；
   - 存储实现了该接口但探测失败：**503**，`{"status":"unhealthy","health_storage":"error","error":"<原因>"}`，
     探针据此把后端已挂的实例摘掉。
