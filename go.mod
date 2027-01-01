@@ -4,8 +4,8 @@ go 1.23.0
 
 require (
 	github.com/redis/go-redis/v9 v9.7.0
-	github.com/storage-lock/go-memory-storage v0.1.0
-	github.com/storage-lock/go-redis-storage v0.2.1
+	github.com/storage-lock/go-memory-storage v0.1.3
+	github.com/storage-lock/go-redis-storage v0.2.2
 	github.com/storage-lock/go-storage v0.2.0
 	github.com/storage-lock/go-storage-lock v0.3.8
 	github.com/storage-lock/go-storage-lock-coordination v0.3.1

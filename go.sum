@@ -58,8 +58,12 @@ github.com/storage-lock/go-leveldb-storage v0.1.1 h1:R1NpQs8Q/J9vDoQ2BIQ5Cm4tk39
 github.com/storage-lock/go-leveldb-storage v0.1.1/go.mod h1:8zonL90ky/QT/RY8FXiM29B5jh7cQ3C6PQ59jliG+BY=
 github.com/storage-lock/go-memory-storage v0.1.0 h1:iK0qQTFofjUJnIHiqFSaWZutoOYy+UNwadQXWuUjj8k=
 github.com/storage-lock/go-memory-storage v0.1.0/go.mod h1:4h4m+tnHjgTqhkCLuVYrMYvidiZaYKckrga3AP6lCl4=
+github.com/storage-lock/go-memory-storage v0.1.3 h1:p6Ml23/qldSQVTBSblrDUG+4WnllbUFQf9RhrKKe66s=
+github.com/storage-lock/go-memory-storage v0.1.3/go.mod h1:UNDgIow5g60IrVwkfZU/LISVQmNz8UUfNKAz+COfyIo=
 github.com/storage-lock/go-redis-storage v0.2.1 h1:3hQOsD5xVHiRLf3B0yjc3vovLFeo004oRrWsZpFiih4=
 github.com/storage-lock/go-redis-storage v0.2.1/go.mod h1:/hNYxQMVMEn1qjnDRNg2zsX9C/hUZxiGeSTpeFlIbKM=
+github.com/storage-lock/go-redis-storage v0.2.2 h1:yPgcEfXXDyR052q0rFWhzeVBLT8FjEgOKR/3/5qOph0=
+github.com/storage-lock/go-redis-storage v0.2.2/go.mod h1:/hNYxQMVMEn1qjnDRNg2zsX9C/hUZxiGeSTpeFlIbKM=
 github.com/storage-lock/go-storage v0.2.0 h1:PQKolbuJCJ85Kh3BZo0Bvzi50hT9BS7xJ/s/K/uyRAk=
 github.com/storage-lock/go-storage v0.2.0/go.mod h1:dadPDy/3aiXNNgGcbqOCZ48Bafo8tHQl3ybhwKZ4I0o=
 github.com/storage-lock/go-storage-events v0.0.8 h1:LEHEquFf7E+KhM/357w+nXY1/+N0EZeCiZMZhkMNQJI=
