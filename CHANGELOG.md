@@ -5,6 +5,8 @@ _发布日期：2027-01-02_
 
 ### 新增
 
+- **`go-storage-lock-coordination` v0.3.1 → v0.3.3**：带上可过期许可续租、CAS 重试尊重 ctx
+  与退避、版本耗尽返回 `ErrVersionExhausted`。
 - **跨语言契约测试 A1-A9**：`admin/cross_language_test.go` 对着 http-api 的线上接口
   逐条验证 Java / Python 客户端所依赖的契约（字段名、状态词、错误码、租约语义），
   `admin/testdata/CrossLangMain.java` 纳入 `javac` 编译，客户端新增类漏编译会被测出来。

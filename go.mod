@@ -8,7 +8,7 @@ require (
 	github.com/storage-lock/go-redis-storage v0.2.2
 	github.com/storage-lock/go-storage v0.2.0
 	github.com/storage-lock/go-storage-lock v0.3.8
-	github.com/storage-lock/go-storage-lock-coordination v0.3.1
+	github.com/storage-lock/go-storage-lock-coordination v0.3.3
 	github.com/storage-lock/go-storage-lock-prometheus v0.2.0
 	github.com/stretchr/testify v1.11.1
 )
