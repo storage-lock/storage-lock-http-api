@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.4
+_发布日期：2027-01-02_
+
+### 新增
+
+- **跨语言契约测试 A1-A9**：`admin/cross_language_test.go` 对着 http-api 的线上接口
+  逐条验证 Java / Python 客户端所依赖的契约（字段名、状态词、错误码、租约语义），
+  `admin/testdata/CrossLangMain.java` 纳入 `javac` 编译，客户端新增类漏编译会被测出来。
+  审计记录 `docs/audits/2027-01-02-cross-language-contract.md`。
+- `docs/README.md` 建立文档索引（审计 / 运维 / 指南分类，`docs/` 根只留索引）。
+
 ## v0.4.3
 _发布日期：2027-01-01_
 
