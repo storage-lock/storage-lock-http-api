@@ -66,7 +66,7 @@ func TestCrossLanguageClients(t *testing.T) {
 	pyScript := `
 import sys
 sys.path.insert(0, %PYDIR%)
-from lock_client import LockClient, LockBusyError
+from lock_client import LockClient, LockBusyError, LockNotFoundError
 
 base = sys.argv[1]
 a = LockClient(base + "/tenant-a")
@@ -85,7 +85,27 @@ assert info.get("owner_id") == "py-a" and info.get("held"), info
 a.release("order-1", "py-a")
 r3 = a.acquire("order-1", "py-b", ttl="5s")
 assert r3.get("owner_id") == "py-b", r3
+# fencing token 每次成功获取都必须严格递增：下游的乐观并发控制靠它。
+assert r3.get("fencing_token", 0) > r.get("fencing_token", 0), (r, r3)
 a.release("order-1", "py-b")
+
+# 视图字段必须与 storage-lock-cli / Java 客户端同名同义。
+view = a.inspect_view("order-1")
+assert view.get("status") == "free", view
+assert view.get("owner_id") == "", view
+a.acquire("order-1", "py-c", ttl="5s")
+held = a.inspect_view("order-1")
+assert held.get("status") == "held", held
+assert held.get("fencing_token") == held.get("version"), held
+assert held.get("remaining_lease"), held
+a.release("order-1", "py-c")
+
+# 不存在的锁必须是 404 → LockNotFoundError，不能混成普通 HTTPError。
+try:
+    a.inspect("never-created")
+    raise SystemExit("PY-FAIL: inspect of unknown lock should 404")
+except LockNotFoundError:
+    pass
 
 b = LockClient(base + "/tenant-b")
 a.acquire("shared", "py-a", ttl="5s")
@@ -108,11 +128,16 @@ print("PY-OK")
 	}
 
 	// 2) Java 客户端：编译库 + 测试入口，再执行。
+	// 客户端源码必须整套编进去（LockClient + LockView + Json），漏一个就编译不过：
+	// 之前只 compile LockClient.java，客户端一加依赖文件的类就整个跨语言链路挂掉。
 	mainSrc := "testdata/CrossLangMain.java"
 	tmpDir := t.TempDir()
-	javac := exec.Command("javac", "-d", tmpDir,
-		filepath.Join(javaSrc, "lock", "storage", "LockClient.java"),
-		mainSrc)
+	javacArgs := []string{"-d", tmpDir}
+	for _, name := range []string{"LockClient.java", "LockView.java", "Json.java", "AdminClient.java"} {
+		javacArgs = append(javacArgs, filepath.Join(javaSrc, "lock", "storage", name))
+	}
+	javacArgs = append(javacArgs, mainSrc)
+	javac := exec.Command("javac", javacArgs...)
 	if out, err := javac.CombinedOutput(); err != nil {
 		t.Fatalf("javac failed: %v\n%s", err, out)
 	}

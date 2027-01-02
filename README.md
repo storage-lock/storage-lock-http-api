@@ -182,14 +182,28 @@ curl -s $B/coordination/semaphore/workers/release -XPOST -d '{"permit_id":"..."}
 
 ## 客户端
 
-- Python：`python-storage-lock/lock_client.py`，`LockClient(base_url)`，
-  409 → `LockBusyError`。
+- Python：`python-storage-lock/lock_client.py`，`LockClient(base_url)`。
 - Java：`java-storage-lock/src/main/java/lock/storage/LockClient.java`（无依赖，
-  JDK 11+ 原生 `java.net.http`），409 → `LockBusyException`。
+  JDK 11+ 原生 `java.net.http`）。
+
+错误码按"调用方下一步该做什么"分类，两个语言完全对齐：
+
+| 状态码 | 含义 | Python | Java | 调用方动作 |
+|--------|------|--------|------|-----------|
+| 409 | 别人正持有 | `LockBusyError` | `LockBusyException` | 等或排队（`wait=true`） |
+| 429 | 被限流 / 重入层数超限 | `LockThrottledError`（带 `retry_after`） | `LockThrottledException`（`retryAfterSeconds()`） | 按 `Retry-After` 退避 |
+| 410 | 租约已过期/已释放 | `LockNotHeldError` | `LockNotHeldException` | 重新 acquire，换新 fencing token |
+| 404 | 这把锁不存在 | `LockNotFoundError` | `LockNotFoundException` | 检查 lock_id / 租户前缀 |
+
+两者都提供结构化视图（字段与 `storage-lock-cli skills inspect` 同名）：
+Python `inspect_view()` / `list_views()`，Java `inspectView()` / `AdminClient.listLocks()`。
+视图里的 `status` 取 `held`/`free`，`fencing_token` 与 `version` 同源。
 
 跨语言语义一致性由 `admin/cross_language_test.go` 验证：同一份存储 + 同一服务，
 Python 与 Java 客户端依次跑 acquire/conflict/renew/release/inspect/租户隔离，
-全部通过（测试内用 `python3 -c` 与 `javac`/`java` 编译执行）。
+并断言 fencing token 严格递增、墓碑视图为 `free`、不存在的锁为 404。
+测试内用 `python3 -c` 与 `javac`（编译客户端整套源码）/`java` 执行。
+差异清单与遗留风险见 `docs/audits/2027-01-02-cross-language-contract.md`。
 
 ## 只读管理接口（`admin.Server`）
 
